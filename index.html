@@ -887,19 +887,16 @@ function flyNotesIntoSeal(targetEl) {
   return Promise.all(anims).then(() => notes.forEach((n) => n.remove()));
 }
 
-// participants has no SELECT policy (emails stay private), so ON CONFLICT upsert
-// can't work (Postgres needs read visibility to resolve it) — update first, insert if nothing matched.
+// participants has no SELECT policy (emails stay private), so Postgres can't
+// RETURN the row after a write (RETURNING is select-gated) — checking the
+// update's result to decide insert-vs-update is unreliable. Try insert first
+// (plain, no .select()); on a duplicate-key conflict, fall back to a plain update.
 async function saveParticipant(id, email, updatedAtIso) {
-  const { data: updated, error: updErr } = await sb
-    .from('participants')
-    .update({ email, updated_at: updatedAtIso })
-    .eq('id', id)
-    .select('id');
+  const { error: insErr } = await sb.from('participants').insert({ id, email, updated_at: updatedAtIso });
+  if (!insErr) return;
+  if (insErr.code !== '23505') throw insErr;
+  const { error: updErr } = await sb.from('participants').update({ email, updated_at: updatedAtIso }).eq('id', id);
   if (updErr) throw updErr;
-  if (!updated || updated.length === 0) {
-    const { error: insErr } = await sb.from('participants').insert({ id, email, updated_at: updatedAtIso });
-    if (insErr) throw insErr;
-  }
 }
 
 el('desk-save').addEventListener('click', async () => {
