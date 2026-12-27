@@ -699,14 +699,25 @@ function setDigit(id, value) {
   node.classList.add('is-flashing');
 }
 
+function lockEditingNow() {
+  el('btn-open-write').textContent = 'Cápsula já abriu';
+  el('btn-open-write').setAttribute('disabled', 'disabled');
+  if (el('fridge-reveal').classList.contains('is-open')) {
+    el('fridge-reveal').classList.remove('is-open');
+    notif(el('desk-msg'), 'A cápsula abriu enquanto você escrevia — não dá mais pra editar.', 'warn');
+  }
+}
+
 function tick() {
   const diff = REVEAL.getTime() - Date.now();
   if (diff <= 0) {
+    const isFirstOpenTick = !countdownWrap.classList.contains('is-open');
     countdownWrap.classList.add('is-open');
     setDigit('cd-d', '00');
     setDigit('cd-h', '00');
     setDigit('cd-m', '00');
     setDigit('cd-s', '00');
+    if (isFirstOpenTick) lockEditingNow();
     return;
   }
   const s = Math.floor(diff / 1000);
@@ -900,6 +911,7 @@ async function saveParticipant(id, email, updatedAtIso) {
 }
 
 el('desk-save').addEventListener('click', async () => {
+  if (isOpenNow()) { lockEditingNow(); return; }
   addGoalFromInput();
   const email = el('field-email').value.trim();
   const name = el('field-name').value.trim();
