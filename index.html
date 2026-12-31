@@ -501,6 +501,23 @@ body .fridge-actions .button.is-stamp{font-size:.95rem;padding:1em 1.9em;}
 }
 .fridge-cancel:hover{color:var(--paper);}
 
+/* ---------- Recover-by-email: works any day, only ever reveals your own letter ---------- */
+.recover-link{
+  display:block;margin:1.3rem auto 0;background:none;border:none;cursor:pointer;
+  color:var(--mist);font-family:"Archivo",sans-serif;font-size:.82rem;
+  text-decoration:underline;text-underline-offset:3px;padding:.3rem 0;
+}
+.recover-link:hover{color:var(--brass);}
+
+.recover-reveal{
+  display:grid;grid-template-rows:0fr;max-width:520px;margin:0 auto;
+  transition:grid-template-rows .4s cubic-bezier(.22,.85,.3,1);
+}
+.recover-reveal.is-open{grid-template-rows:1fr;}
+.recover-reveal-inner{overflow:hidden;min-height:0;}
+.recover-reveal-inner > *:first-child{padding-top:1.4rem;}
+.recover-reveal-inner .notification{margin-bottom:.8rem;}
+
 /* the fridge list, shrunk down, rendered inside an opened envelope on the grid */
 .letter-fridge-pad{
   position:relative;
@@ -602,6 +619,22 @@ footer.site-foot a{color:var(--brass);}
       <button class="button is-ghost-capsule" id="btn-scroll-grid" type="button">Ver quem já lacrou</button>
     </div>
 
+    <button class="recover-link" id="btn-recover" type="button">Já lacrou em outro aparelho? Recuperar pelo e-mail</button>
+
+    <div class="recover-reveal" id="recover-reveal">
+      <div class="recover-reveal-inner">
+        <div class="fridge-field" style="max-width:420px;margin:0 auto;text-align:center;">
+          <label for="recover-email">Seu e-mail</label>
+          <div class="fridge-field-row">
+            <input type="email" id="recover-email" placeholder="o e-mail que você usou pra lacrar">
+            <button type="button" class="button is-add" id="recover-search-btn">Buscar</button>
+          </div>
+          <p style="text-align:center;color:var(--mist);font-family:'Archivo',sans-serif;font-size:.78rem;margin:.6rem 0 0;">A gente só confirma se o e-mail bate — funciona em qualquer dia do ano.</p>
+        </div>
+        <div id="recover-msg"></div>
+      </div>
+    </div>
+
     <div class="fridge-reveal" id="fridge-reveal">
       <div class="fridge-reveal-inner">
         <p class="fridge-heading" id="desk-title">Sua carta pra 2027</p>
@@ -671,7 +704,7 @@ const SUPABASE_URL = 'https://whpuzjgywekjxwjhawjf.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_Ecyn_7jh711-DHL8xL7UWA_XA093SEW';
 const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-const REVEAL = new Date(2027, 11, 30, 0, 0, 0, 0);
+const REVEAL = new Date(2027, 11, 30, 23, 59, 59, 999); // editable through all of Dec 30, 2027
 
 const el = (id) => document.getElementById(id);
 const grid = el('capsule-grid');
@@ -768,6 +801,7 @@ function getVisitorId() {
 
 const myId = getVisitorId();
 let latestDocs = [];
+let dataLoaded = false;
 let editingExisting = false;
 let draftItems = []; // [{id, text}]
 let noteSeq = 0;
@@ -830,14 +864,14 @@ el('goal-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); addGoalFromInput(); }
 });
 
-function openDesk(existingItems) {
+function openDesk(existingItems, existingName) {
   draftItems = (existingItems || []).map((text) => ({ id: ++noteSeq, text }));
   renderBoardFromScratch(true);
   el('goal-input').value = '';
   const savedEmail = (() => { try { return localStorage.getItem('capsula2027_email') || ''; } catch (e) { return ''; } })();
   const savedName = (() => { try { return localStorage.getItem('capsula2027_name') || ''; } catch (e) { return ''; } })();
   el('field-email').value = savedEmail;
-  el('field-name').value = savedName;
+  el('field-name').value = existingName || savedName;
   clearNotif(el('desk-msg'));
   el('desk-title').textContent = editingExisting ? 'Editar sua carta' : 'Sua carta pra 2027';
   el('fridge-reveal').classList.add('is-open');
@@ -855,12 +889,57 @@ el('btn-scroll-grid').addEventListener('click', () => {
   grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
+el('btn-recover').addEventListener('click', () => {
+  el('recover-reveal').classList.toggle('is-open');
+  if (el('recover-reveal').classList.contains('is-open')) {
+    setTimeout(() => el('recover-email').focus(), 200);
+  }
+});
+
+el('recover-search-btn').addEventListener('click', async () => {
+  const email = el('recover-email').value.trim();
+  const msg = el('recover-msg');
+  if (!email) { notif(msg, 'Digita o e-mail que você usou pra lacrar.', 'warn'); return; }
+  if (!sb) { notif(msg, 'Não deu pra buscar agora. Recarregue a página.', 'warn'); return; }
+
+  const btn = el('recover-search-btn');
+  btn.setAttribute('disabled', 'disabled');
+  try {
+    const { data, error } = await sb.rpc('get_my_resolution', { p_email: email });
+    if (error) throw error;
+    if (!data || !data.length) {
+      notif(msg, 'Não achei nenhuma carta com esse e-mail.', 'warn');
+      return;
+    }
+    const row = data[0];
+    msg.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'notification is-capsule-success';
+    box.textContent = 'Achei uma carta lacrada pra ' + row.masked_email + ' — é a sua?';
+    msg.appendChild(box);
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.className = 'button is-stamp';
+    confirmBtn.textContent = 'Sim, é a minha — continuar aqui';
+    confirmBtn.addEventListener('click', () => {
+      try { localStorage.setItem('capsula2027_visitor_id', row.id); } catch (e) {}
+      location.reload();
+    });
+    msg.appendChild(confirmBtn);
+  } catch (err) {
+    notif(msg, 'Não deu pra buscar agora (' + (err && err.message ? err.message : 'erro') + ').', 'warn');
+  } finally {
+    btn.removeAttribute('disabled');
+  }
+});
+
 el('btn-open-write').addEventListener('click', () => {
   if (isOpenNow()) return;
   if (el('fridge-reveal').classList.contains('is-open')) { closeDesk(); return; }
+  if (!dataLoaded) { notif(banner, 'Espera só um instantinho, ainda tá carregando as cartas...', 'info'); return; }
   const mine = latestDocs.find((d) => d.id === myId);
   editingExisting = !!mine;
-  openDesk(mine ? itemsOf(mine.data()) : []);
+  openDesk(mine ? itemsOf(mine.data()) : [], mine ? mine.data().name : '');
 });
 
 function simpleEmailLooksValid(v) {
@@ -1044,7 +1123,7 @@ function renderGrid() {
         editBtn.textContent = 'Editar';
         editBtn.addEventListener('click', () => {
           editingExisting = true;
-          openDesk(items);
+          openDesk(items, name);
           el('fridge-reveal').scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
         card.appendChild(editBtn);
@@ -1082,6 +1161,7 @@ async function loadResolutions(loadTimer) {
     id: row.id,
     data: () => ({ name: row.name, items: row.items, updatedAt: new Date(row.updated_at).getTime() }),
   }));
+  dataLoaded = true;
   renderGrid();
 }
 
